@@ -168,14 +168,19 @@
       });
     }
 
-    function showPad() {
-      joinBox.style.display = "none";
-      padBox.style.display = "block";
-      userLabel.textContent = pname;
+    function registerPlayer() {
+      if (!pid || !pname) return;
       set(ref(db, `players/${pid}`), {
         name: pname,
         joinedAt: Date.now()
       });
+    }
+
+    function showPad() {
+      joinBox.style.display = "none";
+      padBox.style.display = "block";
+      userLabel.textContent = pname;
+      registerPlayer();
     }
 
     if (pid && pname) {
@@ -208,11 +213,18 @@
         answeredQ = null;
         lockedChoice = null;
         resetOptionStyles();
+        if (pid && pname) {
+          registerPlayer();
+        }
         qStatus.textContent = idx === -1 ? "Session reset — waiting for next question..." : "Waiting for the host to start the next question...";
         qBanner.style.display = "none";
         qBanner.textContent = "";
         applyOptions(null);
         return;
+      }
+
+      if (pid && pname && questionChanged) {
+        registerPlayer();
       }
 
       qStatus.textContent = `Question #${idx + 1} is live — choose your option:`;
