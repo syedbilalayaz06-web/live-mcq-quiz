@@ -13,13 +13,14 @@
     .hint { font-size: 15px; color: #94a3b8; margin-bottom: 18px; }
     .q-banner { background: #0f172a; border: 1px solid #1e293b; border-radius: 14px; padding: 14px 16px; margin-bottom: 16px; font-size: 16px; font-weight: 700; color: #e2e8f0; text-align: left; display: none; }
     .grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
-    button.opt { width: 100%; padding: 16px 18px; border-radius: 14px; border: 2px solid #1e293b; background: #1e293b; color: #f8fafc; cursor: pointer; display: flex; align-items: center; gap: 14px; text-align: left; }
+    button.opt { width: 100%; padding: 16px 18px; border-radius: 14px; border: 2px solid #1e293b; background: #1e293b; color: #f8fafc; cursor: pointer; display: flex; align-items: center; gap: 14px; text-align: left; transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease; }
     button.opt:active { transform: scale(0.99); }
     button.opt.correct { background: #16a34a; border-color: #4ade80; color: #fff; }
     button.opt.wrong { background: #dc2626; border-color: #f87171; color: #fff; }
+    button.opt.locked-dim { opacity: 0.65; cursor: not-allowed; }
     .opt-key { display: inline-flex; justify-content: center; align-items: center; min-width: 38px; height: 38px; border-radius: 10px; background: rgba(15, 23, 42, 0.65); font-size: 20px; font-weight: 800; }
     .opt-text { font-size: 17px; font-weight: 600; line-height: 1.3; }
-    .msg { margin-top: 18px; font-size: 17px; font-weight: 700; min-height: 24px; color: #e2e8f0; }
+    .msg { margin-top: 18px; font-size: 17px; font-weight: 700; min-height: 24px; color: #e2e8f0; line-height: 1.4; }
     .msg.ok-txt { color: #4ade80; }
     .msg.bad-txt { color: #f87171; }
   </style>
@@ -49,13 +50,15 @@
 
   <script type="module">
     import { db } from "./firebase-config.js";
-    import { ref, set, onValue } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+    import { ref, set, onValue, get } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
     let pid = localStorage.getItem("quiz_demo_pid");
     let pname = localStorage.getItem("quiz_demo_pname");
     let currentQ = -1;
     let answeredQ = null;
+    let lockedChoice = null;
     let correctAns = "";
+    let qCheckToken = 0;
 
     const joinBox = document.getElementById("joinBox");
     const padBox = document.getElementById("padBox");
@@ -69,10 +72,93 @@
 
     const defaultLabels = { A: "Option A", B: "Option B", C: "Option C", D: "Option D" };
 
+    function lockKey(qIndex, playerId) {
+      return `quiz_locked_q_${qIndex}_${playerId}`;
+    }
+
+    function clearAllSavedLocks() {
+      const keysToRemove = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith("quiz_locked_q_")) {
+          keysToRemove.push(k);
+        }
+      }
+      keysToRemove.forEach(k => localStorage.removeItem(k));
+    }
+
     function resetOptionStyles() {
-      opts.forEach(b => b.classList.remove("correct", "wrong"));
+      opts.forEach(b => {
+        b.classList.remove("correct", "wrong", "locked-dim");
+        b.disabled = false;
+      });
       feedbackMsg.classList.remove("ok-txt", "bad-txt");
       feedbackMsg.textContent = "";
+    }
+
+    function applyLockedState(chosen) {
+      answeredQ = currentQ;
+      lockedChoice = chosen;
+
+      opts.forEach(b => {
+        b.disabled = true;
+        b.classList.remove("correct", "wrong", "locked-dim");
+        if (b.dataset.opt !== chosen) {
+          b.classList.add("locked-dim");
+        }
+      });
+
+      const isRight = correctAns && chosen === correctAns;
+      const selectedBtn = opts.find(b => b.dataset.opt === chosen);
+      if (selectedBtn) {
+        selectedBtn.classList.add(isRight ? "correct" : "wrong");
+      }
+
+      feedbackMsg.classList.remove("ok-txt", "bad-txt");
+      if (correctAns) {
+        feedbackMsg.classList.add(isRight ? "ok-txt" : "bad-txt");
+        feedbackMsg.textContent = isRight
+          ? `Option ${chosen} — Correct answer! (Answer locked)`
+          : `Option ${chosen} — Wrong answer! (Answer locked)`;
+      } else {
+        feedbackMsg.textContent = `Submitted option ${chosen} — Answer locked.`;
+      }
+    }
+
+    async function syncLockForCurrentQuestion(qIndex) {
+      if (qIndex < 0 || !pid) {
+        answeredQ = null;
+        lockedChoice = null;
+        resetOptionStyles();
+        return;
+      }
+
+      const token = ++qCheckToken;
+      const savedChoice = localStorage.getItem(lockKey(qIndex, pid));
+      if (savedChoice) {
+        applyLockedState(savedChoice);
+        return;
+      }
+
+      try {
+        const snap = await get(ref(db, `answers/q_${qIndex}/${pid}`));
+        if (token !== qCheckToken || qIndex !== currentQ) return;
+        const existing = snap.val();
+        if (existing && existing.choice) {
+          localStorage.setItem(lockKey(qIndex, pid), existing.choice);
+          applyLockedState(existing.choice);
+        } else {
+          answeredQ = null;
+          lockedChoice = null;
+          resetOptionStyles();
+        }
+      } catch (e) {
+        if (token === qCheckToken && qIndex === currentQ) {
+          answeredQ = null;
+          lockedChoice = null;
+          resetOptionStyles();
+        }
+      }
     }
 
     function applyOptions(optionsObj) {
@@ -104,6 +190,9 @@
       localStorage.setItem("quiz_demo_pid", pid);
       localStorage.setItem("quiz_demo_pname", pname);
       showPad();
+      if (currentQ >= 0) {
+        syncLockForCurrentQuestion(currentQ);
+      }
     });
 
     onValue(ref(db, "game"), (snap) => {
@@ -111,22 +200,30 @@
       const idx = typeof game.qIndex === "number" ? game.qIndex : -1;
       correctAns = game.ans || "";
 
-      if (idx !== currentQ) {
-        currentQ = idx;
-        answeredQ = null;
-        resetOptionStyles();
-      }
+      const questionChanged = idx !== currentQ;
+      currentQ = idx;
 
-      if (idx >= 0) {
-        qStatus.textContent = `Question #${idx + 1} is live — choose your option:`;
-        qBanner.style.display = "block";
-        qBanner.textContent = game.qText || `Question #${idx + 1}`;
-        applyOptions(game.options);
-      } else {
+      if (idx < 0) {
+        clearAllSavedLocks();
+        answeredQ = null;
+        lockedChoice = null;
+        resetOptionStyles();
         qStatus.textContent = idx === -1 ? "Session reset — waiting for next question..." : "Waiting for the host to start the next question...";
         qBanner.style.display = "none";
         qBanner.textContent = "";
         applyOptions(null);
+        return;
+      }
+
+      qStatus.textContent = `Question #${idx + 1} is live — choose your option:`;
+      qBanner.style.display = "block";
+      qBanner.textContent = game.qText || `Question #${idx + 1}`;
+      applyOptions(game.options);
+
+      if (questionChanged) {
+        syncLockForCurrentQuestion(idx);
+      } else if (answeredQ === idx && lockedChoice) {
+        applyLockedState(lockedChoice);
       }
     });
 
@@ -136,19 +233,14 @@
           feedbackMsg.textContent = "No active question yet.";
           return;
         }
-        if (answeredQ === currentQ) {
-          feedbackMsg.textContent = "Your answer for this question is already submitted.";
+        if (answeredQ === currentQ || localStorage.getItem(lockKey(currentQ, pid))) {
+          feedbackMsg.textContent = "Your answer for this question is already locked.";
           return;
         }
-        const chosen = btn.dataset.opt;
-        answeredQ = currentQ;
 
-        const isRight = correctAns && chosen === correctAns;
-        btn.classList.add(isRight ? "correct" : "wrong");
-        feedbackMsg.classList.add(isRight ? "ok-txt" : "bad-txt");
-        feedbackMsg.textContent = isRight
-          ? `Option ${chosen} — Correct answer!`
-          : `Option ${chosen} — Wrong answer!`;
+        const chosen = btn.dataset.opt;
+        localStorage.setItem(lockKey(currentQ, pid), chosen);
+        applyLockedState(chosen);
 
         set(ref(db, `answers/q_${currentQ}/${pid}`), {
           pid,
