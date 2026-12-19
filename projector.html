@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <title>Live Quiz Projector</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <style>
     body { font-family: system-ui, sans-serif; background: #020617; color: #f8fafc; margin: 0; padding: 28px; box-sizing: border-box; }
     body:fullscreen { padding: 22px; overflow-y: auto; }
@@ -12,10 +13,17 @@
     .card { background: #0f172a; border: 1px solid #1e293b; border-radius: 18px; padding: 26px; }
     .badge { display: inline-block; background: #172554; color: #60a5fa; padding: 6px 14px; border-radius: 999px; font-weight: 700; margin-bottom: 16px; }
     .question { font-size: 32px; line-height: 1.3; font-weight: 800; min-height: 92px; }
+    .lobby-qr { margin-top: 20px; background: #111c33; border: 1px solid #1e293b; border-radius: 16px; padding: 20px; display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
+    .qr-frame { background: #ffffff; padding: 12px; border-radius: 14px; display: inline-flex; align-items: center; justify-content: center; }
+    .lobby-meta { flex: 1; min-width: 240px; }
+    .lobby-title { font-size: 20px; font-weight: 800; color: #f8fafc; margin-bottom: 6px; }
+    .lobby-url { font-size: 16px; color: #38bdf8; word-break: break-all; font-weight: 600; }
+    .lobby-sub { font-size: 15px; color: #94a3b8; margin-top: 8px; line-height: 1.4; }
     .opts-preview { margin-top: 18px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
     .opt-box { background: #1e293b; border-radius: 12px; padding: 12px 16px; font-size: 20px; font-weight: 600; color: #e2e8f0; }
     .btns { margin-top: 24px; display: flex; gap: 12px; flex-wrap: wrap; }
-    button { padding: 12px 18px; font-size: 16px; font-weight: 700; border: none; border-radius: 10px; cursor: pointer; }
+    button { padding: 12px 20px; font-size: 16px; font-weight: 700; border: none; border-radius: 10px; cursor: pointer; transition: background 0.15s ease, color 0.15s ease, opacity 0.15s ease; }
+    button:disabled { background: #cbd5e1; color: #64748b; cursor: not-allowed; opacity: 0.95; }
     .btn-fs { background: #334155; color: #f8fafc; }
     .btn-next { background: #2563eb; color: #fff; }
     .btn-report { background: #f59e0b; color: #090d16; }
@@ -43,16 +51,27 @@
   <div class="grid">
     <div class="card">
       <div class="badge" id="qBadge">STANDBY</div>
-      <div class="question" id="qDisplay">Click "Next Question" to display the first question.</div>
+      <div class="question" id="qDisplay">Scan the QR code to join. Click "Start" when everyone is ready.</div>
+
+      <div class="lobby-qr" id="lobbyQrBox">
+        <div class="qr-frame" id="qrCodeContainer"></div>
+        <div class="lobby-meta">
+          <div class="lobby-title">Join on Your Mobile</div>
+          <div class="lobby-url" id="mobileJoinUrl"></div>
+          <div class="lobby-sub">Scan the QR code with your phone camera, enter your name, and wait for the host to click <strong>Start</strong>.</div>
+        </div>
+      </div>
+
       <div class="opts-preview" id="optsPreview" style="display:none;">
         <div class="opt-box" id="pOptA"></div>
         <div class="opt-box" id="pOptB"></div>
         <div class="opt-box" id="pOptC"></div>
         <div class="opt-box" id="pOptD"></div>
       </div>
+
       <div class="btns">
-        <button class="btn-next" id="nextQ">Next Question</button>
-        <button class="btn-report" id="showReport">Final Report</button>
+        <button class="btn-next" id="nextQ">Start</button>
+        <button class="btn-report" id="showReport" disabled>Final Report</button>
         <button class="btn-reset" id="resetAll">Reset Session</button>
       </div>
     </div>
@@ -128,6 +147,20 @@
       }
     ];
 
+    const MOBILE_URL = new URL("./", window.location.href).href;
+    document.getElementById("mobileJoinUrl").textContent = MOBILE_URL;
+
+    if (window.QRCode) {
+      new QRCode(document.getElementById("qrCodeContainer"), {
+        text: MOBILE_URL,
+        width: 150,
+        height: 150,
+        colorDark: "#020617",
+        colorLight: "#ffffff",
+        correctLevel: QRCode.CorrectLevel.M
+      });
+    }
+
     let qIdx = -1;
     let playersData = {};
     let allAnswersData = {};
@@ -137,10 +170,22 @@
     const fsBtn = document.getElementById("fsBtn");
     const qBadge = document.getElementById("qBadge");
     const qDisplay = document.getElementById("qDisplay");
+    const lobbyQrBox = document.getElementById("lobbyQrBox");
     const optsPreview = document.getElementById("optsPreview");
+    const nextBtn = document.getElementById("nextQ");
+    const reportBtn = document.getElementById("showReport");
     const feed = document.getElementById("feed");
     const reportCard = document.getElementById("reportCard");
     const reportRows = document.getElementById("reportRows");
+
+    function syncControlsState() {
+      const isBeforeStart = qIdx < 0;
+      const isLastQuestion = qIdx === MCQS.length - 1;
+
+      nextBtn.textContent = isBeforeStart ? "Start" : "Next Question";
+      nextBtn.disabled = isLastQuestion;
+      reportBtn.disabled = !isLastQuestion;
+    }
 
     function updateFullscreenLabel() {
       fsBtn.textContent = document.fullscreenElement ? "Exit Fullscreen (Esc)" : "Fullscreen";
@@ -269,18 +314,17 @@
       if (reportCard.style.display === "block") renderReportTable();
     });
 
-    document.getElementById("nextQ").addEventListener("click", async () => {
+    nextBtn.addEventListener("click", async () => {
+      if (qIdx >= MCQS.length - 1) return;
       qIdx += 1;
-      if (qIdx >= MCQS.length) {
-        alert("All 5 demo questions have been shown. Open Final Report to view or download results.");
-        return;
-      }
       const currentMcq = MCQS[qIdx];
+      lobbyQrBox.style.display = "none";
       reportCard.style.display = "none";
       qBadge.textContent = `QUESTION ${qIdx + 1} / ${MCQS.length}`;
       qDisplay.textContent = currentMcq.q;
       renderProjectorOptions(currentMcq);
       renderLiveFeedForCurrentQ();
+      syncControlsState();
       await set(ref(db, "game"), {
         qIndex: qIdx,
         qText: currentMcq.q,
@@ -289,7 +333,8 @@
       });
     });
 
-    document.getElementById("showReport").addEventListener("click", () => {
+    reportBtn.addEventListener("click", () => {
+      if (qIdx !== MCQS.length - 1) return;
       renderReportTable();
       reportCard.style.display = "block";
     });
@@ -321,12 +366,16 @@
       feed.innerHTML = "";
       reportCard.style.display = "none";
       optsPreview.style.display = "none";
+      lobbyQrBox.style.display = "flex";
       qBadge.textContent = "RESET";
-      qDisplay.textContent = 'Session reset. Click "Next Question" to start a new round.';
+      qDisplay.textContent = 'Session reset. Scan the QR code and click "Start" for a new round.';
+      syncControlsState();
       await set(ref(db, "game"), { qIndex: -1, qText: "", options: null, ans: "" });
       await set(ref(db, "answers"), null);
       await set(ref(db, "players"), null);
     });
+
+    syncControlsState();
   </script>
 </body>
 </html>
