@@ -15,10 +15,13 @@
     .grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
     button.opt { width: 100%; padding: 16px 18px; border-radius: 14px; border: 2px solid #1e293b; background: #1e293b; color: #f8fafc; cursor: pointer; display: flex; align-items: center; gap: 14px; text-align: left; }
     button.opt:active { transform: scale(0.99); }
-    button.opt.selected { background: #16a34a; border-color: #4ade80; color: #fff; }
+    button.opt.correct { background: #16a34a; border-color: #4ade80; color: #fff; }
+    button.opt.wrong { background: #dc2626; border-color: #f87171; color: #fff; }
     .opt-key { display: inline-flex; justify-content: center; align-items: center; min-width: 38px; height: 38px; border-radius: 10px; background: rgba(15, 23, 42, 0.65); font-size: 20px; font-weight: 800; }
     .opt-text { font-size: 17px; font-weight: 600; line-height: 1.3; }
-    .msg { margin-top: 18px; font-size: 16px; min-height: 24px; color: #e2e8f0; }
+    .msg { margin-top: 18px; font-size: 17px; font-weight: 700; min-height: 24px; color: #e2e8f0; }
+    .msg.ok-txt { color: #4ade80; }
+    .msg.bad-txt { color: #f87171; }
   </style>
 </head>
 <body>
@@ -52,6 +55,7 @@
     let pname = localStorage.getItem("quiz_demo_pname");
     let currentQ = -1;
     let answeredQ = null;
+    let correctAns = "";
 
     const joinBox = document.getElementById("joinBox");
     const padBox = document.getElementById("padBox");
@@ -64,6 +68,12 @@
     const opts = [...document.querySelectorAll(".opt")];
 
     const defaultLabels = { A: "Option A", B: "Option B", C: "Option C", D: "Option D" };
+
+    function resetOptionStyles() {
+      opts.forEach(b => b.classList.remove("correct", "wrong"));
+      feedbackMsg.classList.remove("ok-txt", "bad-txt");
+      feedbackMsg.textContent = "";
+    }
 
     function applyOptions(optionsObj) {
       ["A", "B", "C", "D"].forEach(letter => {
@@ -99,12 +109,12 @@
     onValue(ref(db, "game"), (snap) => {
       const game = snap.val() || {};
       const idx = typeof game.qIndex === "number" ? game.qIndex : -1;
+      correctAns = game.ans || "";
 
       if (idx !== currentQ) {
         currentQ = idx;
         answeredQ = null;
-        opts.forEach(b => b.classList.remove("selected"));
-        feedbackMsg.textContent = "";
+        resetOptionStyles();
       }
 
       if (idx >= 0) {
@@ -132,8 +142,13 @@
         }
         const chosen = btn.dataset.opt;
         answeredQ = currentQ;
-        btn.classList.add("selected");
-        feedbackMsg.textContent = `Submitted option ${chosen}`;
+
+        const isRight = correctAns && chosen === correctAns;
+        btn.classList.add(isRight ? "correct" : "wrong");
+        feedbackMsg.classList.add(isRight ? "ok-txt" : "bad-txt");
+        feedbackMsg.textContent = isRight
+          ? `Option ${chosen} — Correct answer!`
+          : `Option ${chosen} — Wrong answer!`;
 
         set(ref(db, `answers/q_${currentQ}/${pid}`), {
           pid,
