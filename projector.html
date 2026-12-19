@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Live Quiz Projector</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #020617; color: #f8fafc; margin: 0; padding: 28px; }
+    .top-bar { max-width: 1340px; margin: 0 auto 18px; display: flex; justify-content: space-between; align-items: center; color: #94a3b8; font-size: 17px; }
+    .grid { display: grid; grid-template-columns: 1.6fr 1fr; gap: 24px; max-width: 1340px; margin: 0 auto; }
+    .card { background: #0f172a; border: 1px solid #1e293b; border-radius: 18px; padding: 26px; }
+    .badge { display: inline-block; background: #172554; color: #60a5fa; padding: 6px 14px; border-radius: 999px; font-weight: 700; margin-bottom: 16px; }
+    .question { font-size: 34px; line-height: 1.3; font-weight: 800; min-height: 140px; }
+    .btns { margin-top: 24px; display: flex; gap: 12px; flex-wrap: wrap; }
+    button { padding: 13px 20px; font-size: 16px; font-weight: 700; border: none; border-radius: 10px; cursor: pointer; }
+    .btn-next { background: #2563eb; color: #fff; }
+    .btn-report { background: #f59e0b; color: #090d16; }
+    .btn-csv { background: #16a34a; color: #fff; }
+    .btn-reset { background: #dc2626; color: #fff; }
+    .feed-box { max-height: 450px; overflow-y: auto; }
+    .row { padding: 13px 15px; border-radius: 12px; margin-bottom: 10px; font-size: 19px; font-weight: 700; }
+    .ok { background: rgba(34, 197, 94, 0.16); border-left: 5px solid #22c55e; color: #86efac; }
+    .bad { background: rgba(239, 68, 68, 0.16); border-left: 5px solid #ef4444; color: #fca5a5; }
+    #reportCard { max-width: 1340px; margin: 24px auto 0; display: none; }
+    .report-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 20px; margin-top: 14px; }
+    th, td { padding: 12px 14px; border-bottom: 1px solid #1e293b; text-align: left; }
+  </style>
+</head>
+<body>
+  <div class="top-bar">
+    <div><strong>Demo Mode:</strong> 5 Sample Questions (Manual Control)</div>
+    <div>Joined Participants: <strong id="joinedCount" style="color:#38bdf8;">0</strong></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div class="badge" id="qBadge">STANDBY</div>
+      <div class="question" id="qDisplay">Click "Next Question" to display the first question.</div>
+      <div class="btns">
+        <button class="btn-next" id="nextQ">Next Question</button>
+        <button class="btn-report" id="showReport">Final Report</button>
+        <button class="btn-reset" id="resetAll">Reset Session</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0; margin-bottom:16px;">Live Answers</h2>
+      <div class="feed-box" id="feed"></div>
+    </div>
+  </div>
+
+  <div class="card" id="reportCard">
+    <div class="report-head">
+      <h2 style="margin:0;">Final Leaderboard & Report</h2>
+      <button class="btn-csv" id="downloadCsv">Download Report (CSV)</button>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Position</th>
+          <th>Participant</th>
+          <th>Correct Answers</th>
+          <th>Attempted</th>
+        </tr>
+      </thead>
+      <tbody id="reportRows"></tbody>
+    </table>
+  </div>
+
+  <script type="module">
+    import { db } from "./firebase-config.js";
+    import { ref, set, onValue } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+    // 5 ENGLISH DEMO MCQs — REPLACE WITH YOUR OWN QUESTIONS AND CORRECT OPTION ("A", "B", "C", OR "D")
+    const MCQS = [
+      { q: "1. Which protocol translates an IP address into a physical MAC address?", ans: "B" },
+      { q: "2. What does MPPT stand for in solar photovoltaic systems?", ans: "A" },
+      { q: "3. What type of website does GitHub Pages host?", ans: "C" },
+      { q: "4. Which built-in wireless radios are featured on a standard ESP32?", ans: "A" },
+      { q: "5. In a balanced three-phase star system, what is the line-to-phase voltage ratio?", ans: "D" }
+    ];
+
+    let qIdx = -1;
+    let playersData = {};
+    let allAnswersData = {};
+    let latestLeaderboard = [];
+
+    const joinedCount = document.getElementById("joinedCount");
+    const qBadge = document.getElementById("qBadge");
+    const qDisplay = document.getElementById("qDisplay");
+    const feed = document.getElementById("feed");
+    const reportCard = document.getElementById("reportCard");
+    const reportRows = document.getElementById("reportRows");
+
+    function ord(num) {
+      if (num === 1) return "1st";
+      if (num === 2) return "2nd";
+      if (num === 3) return "3rd";
+      return `${num}th`;
+    }
+
+    function renderLiveFeedForCurrentQ() {
+      if (qIdx < 0 || !MCQS[qIdx]) {
+        feed.innerHTML = "";
+        return;
+      }
+      const qAnsMap = allAnswersData[`q_${qIdx}`] || {};
+      const sorted = Object.values(qAnsMap).sort((a, b) => a.ts - b.ts);
+      const rightOpt = MCQS[qIdx].ans;
+
+      feed.innerHTML = "";
+      sorted.forEach((entry, i) => {
+        const isRight = entry.choice === rightOpt;
+        const pos = ord(i + 1);
+        const div = document.createElement("div");
+        div.className = `row ${isRight ? "ok" : "bad"}`;
+        div.textContent = isRight
+          ? `${entry.pname} gave the right answer - ${pos}`
+          : `${entry.pname} gave the wrong answer - ${pos}`;
+        feed.appendChild(div);
+      });
+    }
+
+    function computeLeaderboard() {
+      const stats = {};
+
+      Object.entries(playersData).forEach(([pid, p]) => {
+        stats[pid] = {
+          pid,
+          name: p.name || "Unknown",
+          correct: 0,
+          attempted: 0,
+          fastestTime: Infinity
+        };
+      });
+
+      MCQS.forEach((mcq, idx) => {
+        const qMap = allAnswersData[`q_${idx}`] || {};
+        Object.values(qMap).forEach(ans => {
+          if (!stats[ans.pid]) {
+            stats[ans.pid] = {
+              pid: ans.pid,
+              name: ans.pname || "Unknown",
+              correct: 0,
+              attempted: 0,
+              fastestTime: Infinity
+            };
+          }
+          stats[ans.pid].attempted += 1;
+          if (ans.choice === mcq.ans) {
+            stats[ans.pid].correct += 1;
+            if (ans.ts && ans.ts < stats[ans.pid].fastestTime) {
+              stats[ans.pid].fastestTime = ans.ts;
+            }
+          }
+        });
+      });
+
+      return Object.values(stats).sort((a, b) => {
+        if (b.correct !== a.correct) return b.correct - a.correct;
+        return a.fastestTime - b.fastestTime;
+      });
+    }
+
+    function renderReportTable() {
+      latestLeaderboard = computeLeaderboard();
+      reportRows.innerHTML = "";
+      latestLeaderboard.forEach((row, i) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${ord(i + 1)}</td>
+          <td>${row.name}</td>
+          <td>${row.correct} / ${MCQS.length}</td>
+          <td>${row.attempted}</td>
+        `;
+        reportRows.appendChild(tr);
+      });
+    }
+
+    onValue(ref(db, "players"), (snap) => {
+      playersData = snap.val() || {};
+      joinedCount.textContent = Object.keys(playersData).length;
+      if (reportCard.style.display === "block") renderReportTable();
+    });
+
+    onValue(ref(db, "answers"), (snap) => {
+      allAnswersData = snap.val() || {};
+      renderLiveFeedForCurrentQ();
+      if (reportCard.style.display === "block") renderReportTable();
+    });
+
+    document.getElementById("nextQ").addEventListener("click", async () => {
+      qIdx += 1;
+      if (qIdx >= MCQS.length) {
+        alert("All 5 demo questions have been shown. Open Final Report to view or download results.");
+        return;
+      }
+      reportCard.style.display = "none";
+      qBadge.textContent = `QUESTION ${qIdx + 1} / ${MCQS.length}`;
+      qDisplay.textContent = MCQS[qIdx].q;
+      renderLiveFeedForCurrentQ();
+      await set(ref(db, "game/qIndex"), qIdx);
+    });
+
+    document.getElementById("showReport").addEventListener("click", () => {
+      renderReportTable();
+      reportCard.style.display = "block";
+    });
+
+    document.getElementById("downloadCsv").addEventListener("click", () => {
+      const rows = computeLeaderboard();
+      const header = ["Position", "Participant", "Correct Answers", "Total Questions", "Attempted"];
+      const csvLines = [
+        header.join(","),
+        ...rows.map((r, i) => [
+          i + 1,
+          `"${String(r.name).replace(/"/g, '""')}"`,
+          r.correct,
+          MCQS.length,
+          r.attempted
+        ].join(","))
+      ];
+      const blob = new Blob([csvLines.join("\n")], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `quiz-report-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    document.getElementById("resetAll").addEventListener("click", async () => {
+      qIdx = -1;
+      feed.innerHTML = "";
+      reportCard.style.display = "none";
+      qBadge.textContent = "RESET";
+      qDisplay.textContent = 'Session reset. Click "Next Question" to start a new round.';
+      await set(ref(db, "game/qIndex"), -1);
+      await set(ref(db, "answers"), null);
+      await set(ref(db, "players"), null);
+    });
+  </script>
+</body>
+</html>
