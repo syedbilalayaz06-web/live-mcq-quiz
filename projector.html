@@ -4,8 +4,10 @@
   <meta charset="UTF-8" />
   <title>Live Quiz Projector</title>
   <style>
-    body { font-family: system-ui, sans-serif; background: #020617; color: #f8fafc; margin: 0; padding: 28px; }
-    .top-bar { max-width: 1340px; margin: 0 auto 18px; display: flex; justify-content: space-between; align-items: center; color: #94a3b8; font-size: 17px; }
+    body { font-family: system-ui, sans-serif; background: #020617; color: #f8fafc; margin: 0; padding: 28px; box-sizing: border-box; }
+    body:fullscreen { padding: 22px; overflow-y: auto; }
+    .top-bar { max-width: 1340px; margin: 0 auto 18px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; color: #94a3b8; font-size: 17px; }
+    .top-right { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
     .grid { display: grid; grid-template-columns: 1.6fr 1fr; gap: 24px; max-width: 1340px; margin: 0 auto; }
     .card { background: #0f172a; border: 1px solid #1e293b; border-radius: 18px; padding: 26px; }
     .badge { display: inline-block; background: #172554; color: #60a5fa; padding: 6px 14px; border-radius: 999px; font-weight: 700; margin-bottom: 16px; }
@@ -13,7 +15,8 @@
     .opts-preview { margin-top: 18px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
     .opt-box { background: #1e293b; border-radius: 12px; padding: 12px 16px; font-size: 20px; font-weight: 600; color: #e2e8f0; }
     .btns { margin-top: 24px; display: flex; gap: 12px; flex-wrap: wrap; }
-    button { padding: 13px 20px; font-size: 16px; font-weight: 700; border: none; border-radius: 10px; cursor: pointer; }
+    button { padding: 12px 18px; font-size: 16px; font-weight: 700; border: none; border-radius: 10px; cursor: pointer; }
+    .btn-fs { background: #334155; color: #f8fafc; }
     .btn-next { background: #2563eb; color: #fff; }
     .btn-report { background: #f59e0b; color: #090d16; }
     .btn-csv { background: #16a34a; color: #fff; }
@@ -31,7 +34,10 @@
 <body>
   <div class="top-bar">
     <div><strong>Demo Mode:</strong> 5 Sample Questions (Manual Control)</div>
-    <div>Joined Participants: <strong id="joinedCount" style="color:#38bdf8;">0</strong></div>
+    <div class="top-right">
+      <div>Joined Participants: <strong id="joinedCount" style="color:#38bdf8;">0</strong></div>
+      <button class="btn-fs" id="fsBtn" title="Toggle Fullscreen (Press Esc to exit)">Fullscreen</button>
+    </div>
   </div>
 
   <div class="grid">
@@ -79,7 +85,6 @@
     import { db } from "./firebase-config.js";
     import { ref, set, onValue } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
-    // 5 ENGLISH DEMO MCQs WITH OPTIONS — EDIT QUESTIONS, OPTIONS & ans ("A", "B", "C", OR "D") AS NEEDED
     const MCQS = [
       {
         q: "1. Which protocol translates an IP address into a physical MAC address?",
@@ -129,12 +134,31 @@
     let latestLeaderboard = [];
 
     const joinedCount = document.getElementById("joinedCount");
+    const fsBtn = document.getElementById("fsBtn");
     const qBadge = document.getElementById("qBadge");
     const qDisplay = document.getElementById("qDisplay");
     const optsPreview = document.getElementById("optsPreview");
     const feed = document.getElementById("feed");
     const reportCard = document.getElementById("reportCard");
     const reportRows = document.getElementById("reportRows");
+
+    function updateFullscreenLabel() {
+      fsBtn.textContent = document.fullscreenElement ? "Exit Fullscreen (Esc)" : "Fullscreen";
+    }
+
+    fsBtn.addEventListener("click", async () => {
+      try {
+        if (!document.fullscreenElement) {
+          await document.documentElement.requestFullscreen();
+        } else {
+          await document.exitFullscreen();
+        }
+      } catch (err) {
+        alert("Fullscreen could not be toggled in this browser view.");
+      }
+    });
+
+    document.addEventListener("fullscreenchange", updateFullscreenLabel);
 
     function ord(num) {
       if (num === 1) return "1st";
@@ -260,7 +284,8 @@
       await set(ref(db, "game"), {
         qIndex: qIdx,
         qText: currentMcq.q,
-        options: currentMcq.options
+        options: currentMcq.options,
+        ans: currentMcq.ans
       });
     });
 
@@ -298,7 +323,7 @@
       optsPreview.style.display = "none";
       qBadge.textContent = "RESET";
       qDisplay.textContent = 'Session reset. Click "Next Question" to start a new round.';
-      await set(ref(db, "game"), { qIndex: -1, qText: "", options: null });
+      await set(ref(db, "game"), { qIndex: -1, qText: "", options: null, ans: "" });
       await set(ref(db, "answers"), null);
       await set(ref(db, "players"), null);
     });
