@@ -9,14 +9,16 @@
     .grid { display: grid; grid-template-columns: 1.6fr 1fr; gap: 24px; max-width: 1340px; margin: 0 auto; }
     .card { background: #0f172a; border: 1px solid #1e293b; border-radius: 18px; padding: 26px; }
     .badge { display: inline-block; background: #172554; color: #60a5fa; padding: 6px 14px; border-radius: 999px; font-weight: 700; margin-bottom: 16px; }
-    .question { font-size: 34px; line-height: 1.3; font-weight: 800; min-height: 140px; }
+    .question { font-size: 32px; line-height: 1.3; font-weight: 800; min-height: 92px; }
+    .opts-preview { margin-top: 18px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .opt-box { background: #1e293b; border-radius: 12px; padding: 12px 16px; font-size: 20px; font-weight: 600; color: #e2e8f0; }
     .btns { margin-top: 24px; display: flex; gap: 12px; flex-wrap: wrap; }
     button { padding: 13px 20px; font-size: 16px; font-weight: 700; border: none; border-radius: 10px; cursor: pointer; }
     .btn-next { background: #2563eb; color: #fff; }
     .btn-report { background: #f59e0b; color: #090d16; }
     .btn-csv { background: #16a34a; color: #fff; }
     .btn-reset { background: #dc2626; color: #fff; }
-    .feed-box { max-height: 450px; overflow-y: auto; }
+    .feed-box { max-height: 470px; overflow-y: auto; }
     .row { padding: 13px 15px; border-radius: 12px; margin-bottom: 10px; font-size: 19px; font-weight: 700; }
     .ok { background: rgba(34, 197, 94, 0.16); border-left: 5px solid #22c55e; color: #86efac; }
     .bad { background: rgba(239, 68, 68, 0.16); border-left: 5px solid #ef4444; color: #fca5a5; }
@@ -36,6 +38,12 @@
     <div class="card">
       <div class="badge" id="qBadge">STANDBY</div>
       <div class="question" id="qDisplay">Click "Next Question" to display the first question.</div>
+      <div class="opts-preview" id="optsPreview" style="display:none;">
+        <div class="opt-box" id="pOptA"></div>
+        <div class="opt-box" id="pOptB"></div>
+        <div class="opt-box" id="pOptC"></div>
+        <div class="opt-box" id="pOptD"></div>
+      </div>
       <div class="btns">
         <button class="btn-next" id="nextQ">Next Question</button>
         <button class="btn-report" id="showReport">Final Report</button>
@@ -71,13 +79,48 @@
     import { db } from "./firebase-config.js";
     import { ref, set, onValue } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
-    // 5 ENGLISH DEMO MCQs — REPLACE WITH YOUR OWN QUESTIONS AND CORRECT OPTION ("A", "B", "C", OR "D")
+    // 5 ENGLISH DEMO MCQs WITH OPTIONS — EDIT QUESTIONS, OPTIONS & ans ("A", "B", "C", OR "D") AS NEEDED
     const MCQS = [
-      { q: "1. Which protocol translates an IP address into a physical MAC address?", ans: "B" },
-      { q: "2. What does MPPT stand for in solar photovoltaic systems?", ans: "A" },
-      { q: "3. What type of website does GitHub Pages host?", ans: "C" },
-      { q: "4. Which built-in wireless radios are featured on a standard ESP32?", ans: "A" },
-      { q: "5. In a balanced three-phase star system, what is the line-to-phase voltage ratio?", ans: "D" }
+      {
+        q: "1. Which protocol translates an IP address into a physical MAC address?",
+        options: { A: "DNS", B: "ARP", C: "DHCP", D: "SNMP" },
+        ans: "B"
+      },
+      {
+        q: "2. What does MPPT stand for in solar photovoltaic systems?",
+        options: {
+          A: "Maximum Power Point Tracking",
+          B: "Minimum Panel Power Transfer",
+          C: "Module Peak Phase Timing",
+          D: "Maximum Photovoltaic Thermal"
+        },
+        ans: "A"
+      },
+      {
+        q: "3. What type of website does GitHub Pages host?",
+        options: {
+          A: "SQL Database Server",
+          B: "PHP Backend Cluster",
+          C: "Static Web Site",
+          D: "Docker Container Registry"
+        },
+        ans: "C"
+      },
+      {
+        q: "4. Which built-in wireless radios are featured on a standard ESP32?",
+        options: {
+          A: "Wi-Fi and Bluetooth",
+          B: "LTE and LoRa",
+          C: "Zigbee and NFC",
+          D: "Ethernet and UWB"
+        },
+        ans: "A"
+      },
+      {
+        q: "5. In a balanced three-phase star system, what is the line-to-phase voltage ratio?",
+        options: { A: "1", B: "1 / √3", C: "2", D: "√3" },
+        ans: "D"
+      }
     ];
 
     let qIdx = -1;
@@ -88,6 +131,7 @@
     const joinedCount = document.getElementById("joinedCount");
     const qBadge = document.getElementById("qBadge");
     const qDisplay = document.getElementById("qDisplay");
+    const optsPreview = document.getElementById("optsPreview");
     const feed = document.getElementById("feed");
     const reportCard = document.getElementById("reportCard");
     const reportRows = document.getElementById("reportRows");
@@ -97,6 +141,18 @@
       if (num === 2) return "2nd";
       if (num === 3) return "3rd";
       return `${num}th`;
+    }
+
+    function renderProjectorOptions(mcq) {
+      if (!mcq || !mcq.options) {
+        optsPreview.style.display = "none";
+        return;
+      }
+      optsPreview.style.display = "grid";
+      document.getElementById("pOptA").textContent = `A: ${mcq.options.A}`;
+      document.getElementById("pOptB").textContent = `B: ${mcq.options.B}`;
+      document.getElementById("pOptC").textContent = `C: ${mcq.options.C}`;
+      document.getElementById("pOptD").textContent = `D: ${mcq.options.D}`;
     }
 
     function renderLiveFeedForCurrentQ() {
@@ -195,11 +251,17 @@
         alert("All 5 demo questions have been shown. Open Final Report to view or download results.");
         return;
       }
+      const currentMcq = MCQS[qIdx];
       reportCard.style.display = "none";
       qBadge.textContent = `QUESTION ${qIdx + 1} / ${MCQS.length}`;
-      qDisplay.textContent = MCQS[qIdx].q;
+      qDisplay.textContent = currentMcq.q;
+      renderProjectorOptions(currentMcq);
       renderLiveFeedForCurrentQ();
-      await set(ref(db, "game/qIndex"), qIdx);
+      await set(ref(db, "game"), {
+        qIndex: qIdx,
+        qText: currentMcq.q,
+        options: currentMcq.options
+      });
     });
 
     document.getElementById("showReport").addEventListener("click", () => {
@@ -233,9 +295,10 @@
       qIdx = -1;
       feed.innerHTML = "";
       reportCard.style.display = "none";
+      optsPreview.style.display = "none";
       qBadge.textContent = "RESET";
       qDisplay.textContent = 'Session reset. Click "Next Question" to start a new round.';
-      await set(ref(db, "game/qIndex"), -1);
+      await set(ref(db, "game"), { qIndex: -1, qText: "", options: null });
       await set(ref(db, "answers"), null);
       await set(ref(db, "players"), null);
     });
