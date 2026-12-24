@@ -5,24 +5,30 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Live Quiz Pad</title>
   <style>
-    body { font-family: system-ui, sans-serif; background: #090d16; color: #f8fafc; margin: 0; padding: 20px; display: flex; justify-content: center; align-items: center; min-height: 100vh; box-sizing: border-box; }
+    body { font-family: Calibri, "Carlito", "Liberation Sans", sans-serif; background: #090d16; color: #f8fafc; margin: 0; padding: 20px; display: flex; justify-content: center; align-items: center; min-height: 100vh; box-sizing: border-box; }
+    button, input { font-family: inherit; }
     .box { width: 100%; max-width: 460px; text-align: center; }
     input { width: 100%; padding: 15px; font-size: 18px; border-radius: 12px; border: 1px solid #334155; background: #0f172a; color: #fff; margin-bottom: 14px; box-sizing: border-box; }
     button.join { width: 100%; padding: 15px; font-size: 18px; border-radius: 12px; border: none; background: #2563eb; color: #fff; font-weight: 700; cursor: pointer; }
-    .tag { font-size: 19px; font-weight: 700; color: #38bdf8; margin-bottom: 6px; }
-    .hint { font-size: 15px; color: #94a3b8; margin-bottom: 18px; }
+    .pad-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 6px; }
+    .tag { font-size: 19px; font-weight: 700; color: #38bdf8; }
+    .m-timer { font-size: 16px; font-weight: 800; padding: 4px 12px; border-radius: 999px; background: #1e293b; color: #38bdf8; border: 1px solid #334155; }
+    .m-timer.warn { background: rgba(245, 158, 11, 0.18); border-color: #f59e0b; color: #fbbf24; }
+    .m-timer.expired { background: rgba(239, 68, 68, 0.2); border-color: #ef4444; color: #fca5a5; }
+    .hint { font-size: 15px; color: #94a3b8; margin-bottom: 18px; text-align: left; }
     .q-banner { background: #0f172a; border: 1px solid #1e293b; border-radius: 14px; padding: 14px 16px; margin-bottom: 16px; font-size: 16px; font-weight: 700; color: #e2e8f0; text-align: left; display: none; }
     .grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
     button.opt { width: 100%; padding: 16px 18px; border-radius: 14px; border: 2px solid #1e293b; background: #1e293b; color: #f8fafc; cursor: pointer; display: flex; align-items: center; gap: 14px; text-align: left; transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease; }
     button.opt:active { transform: scale(0.99); }
-    button.opt.correct { background: #16a34a; border-color: #4ade80; color: #fff; }
-    button.opt.wrong { background: #dc2626; border-color: #f87171; color: #fff; }
-    button.opt.locked-dim { opacity: 0.65; cursor: not-allowed; }
+    button.opt.correct { background: #16a34a; border-color: #4ade80; color: #fff; opacity: 1; }
+    button.opt.wrong { background: #dc2626; border-color: #f87171; color: #fff; opacity: 1; }
+    button.opt.locked-dim { opacity: 0.6; cursor: not-allowed; }
     .opt-key { display: inline-flex; justify-content: center; align-items: center; min-width: 38px; height: 38px; border-radius: 10px; background: rgba(15, 23, 42, 0.65); font-size: 20px; font-weight: 800; }
     .opt-text { font-size: 17px; font-weight: 600; line-height: 1.3; }
-    .msg { margin-top: 18px; font-size: 17px; font-weight: 700; min-height: 24px; color: #e2e8f0; line-height: 1.4; }
+    .msg { margin-top: 18px; font-size: 17px; font-weight: 700; min-height: 24px; color: #e2e8f0; line-height: 1.45; }
     .msg.ok-txt { color: #4ade80; }
-    .msg.bad-txt { color: #f87171; }
+    .msg.bad-txt { color: #fca5a5; }
+    .right-ans-note { margin-top: 8px; font-size: 15px; font-weight: 700; color: #4ade80; min-height: 20px; line-height: 1.35; }
   </style>
 </head>
 <body>
@@ -35,7 +41,10 @@
     </div>
 
     <div id="padBox" style="display:none;">
-      <div class="tag" id="userLabel"></div>
+      <div class="pad-top">
+        <div class="tag" id="userLabel"></div>
+        <div class="m-timer" id="mobileTimer">40s</div>
+      </div>
       <div class="hint" id="qStatus">Waiting for the host to start the next question...</div>
       <div class="q-banner" id="qBanner"></div>
       <div class="grid">
@@ -45,6 +54,7 @@
         <button class="opt" data-opt="D"><span class="opt-key">D</span><span class="opt-text" id="optTextD">Option D</span></button>
       </div>
       <div class="msg" id="feedbackMsg"></div>
+      <div class="right-ans-note" id="rightAnsNote"></div>
     </div>
   </div>
 
@@ -52,12 +62,19 @@
     import { db } from "./firebase-config.js";
     import { ref, set, onValue, get } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
+    const DEFAULT_DURATION_SEC = 40;
+
     let pid = localStorage.getItem("quiz_demo_pid");
     let pname = localStorage.getItem("quiz_demo_pname");
     let currentQ = -1;
+    let qStartedAt = null;
+    let qDurationSec = DEFAULT_DURATION_SEC;
+    let timeExpired = false;
+    let mobileTimerInterval = null;
     let answeredQ = null;
     let lockedChoice = null;
     let correctAns = "";
+    let currentOptionsObj = null;
     let qCheckToken = 0;
 
     const joinBox = document.getElementById("joinBox");
@@ -65,9 +82,11 @@
     const nameInput = document.getElementById("nameInput");
     const joinBtn = document.getElementById("joinBtn");
     const userLabel = document.getElementById("userLabel");
+    const mobileTimer = document.getElementById("mobileTimer");
     const qStatus = document.getElementById("qStatus");
     const qBanner = document.getElementById("qBanner");
     const feedbackMsg = document.getElementById("feedbackMsg");
+    const rightAnsNote = document.getElementById("rightAnsNote");
     const opts = [...document.querySelectorAll(".opt")];
 
     const defaultLabels = { A: "Option A", B: "Option B", C: "Option C", D: "Option D" };
@@ -94,35 +113,109 @@
       });
       feedbackMsg.classList.remove("ok-txt", "bad-txt");
       feedbackMsg.textContent = "";
+      rightAnsNote.textContent = "";
+    }
+
+    function getCorrectOptionLabel() {
+      if (!correctAns) return "";
+      const txt = (currentOptionsObj && currentOptionsObj[correctAns])
+        ? currentOptionsObj[correctAns]
+        : (defaultLabels[correctAns] || "");
+      return txt ? `${correctAns}: ${txt}` : correctAns;
     }
 
     function applyLockedState(chosen) {
       answeredQ = currentQ;
       lockedChoice = chosen;
 
+      const isRight = Boolean(correctAns && chosen === correctAns);
+
       opts.forEach(b => {
         b.disabled = true;
         b.classList.remove("correct", "wrong", "locked-dim");
-        if (b.dataset.opt !== chosen) {
+        if (b.dataset.opt === chosen) {
+          b.classList.add(isRight ? "correct" : "wrong");
+        } else if (!isRight && correctAns && b.dataset.opt === correctAns) {
+          b.classList.add("correct");
+        } else {
           b.classList.add("locked-dim");
         }
       });
 
-      const isRight = correctAns && chosen === correctAns;
-      const selectedBtn = opts.find(b => b.dataset.opt === chosen);
-      if (selectedBtn) {
-        selectedBtn.classList.add(isRight ? "correct" : "wrong");
-      }
-
       feedbackMsg.classList.remove("ok-txt", "bad-txt");
+      rightAnsNote.textContent = "";
+
       if (correctAns) {
-        feedbackMsg.classList.add(isRight ? "ok-txt" : "bad-txt");
-        feedbackMsg.textContent = isRight
-          ? `Option ${chosen} — Correct answer! (Answer locked)`
-          : `Option ${chosen} — Wrong answer! (Answer locked)`;
+        if (isRight) {
+          feedbackMsg.classList.add("ok-txt");
+          feedbackMsg.textContent = `Option ${chosen} — Correct answer! (Answer locked)`;
+        } else {
+          feedbackMsg.classList.add("bad-txt");
+          feedbackMsg.textContent = `Option ${chosen} — Wrong answer! (Answer locked)`;
+          rightAnsNote.textContent = `Right answer: ${getCorrectOptionLabel()}`;
+        }
       } else {
         feedbackMsg.textContent = `Submitted option ${chosen} — Answer locked.`;
       }
+    }
+
+    function applyTimeUpState() {
+      timeExpired = true;
+      if (answeredQ === currentQ && lockedChoice) {
+        applyLockedState(lockedChoice);
+        return;
+      }
+      opts.forEach(b => {
+        b.disabled = true;
+        b.classList.remove("correct", "wrong");
+        b.classList.add("locked-dim");
+      });
+      feedbackMsg.classList.remove("ok-txt");
+      feedbackMsg.classList.add("bad-txt");
+      feedbackMsg.textContent = "Time is up for this question!";
+      rightAnsNote.textContent = "";
+    }
+
+    function stopMobileTimer() {
+      if (mobileTimerInterval) {
+        clearInterval(mobileTimerInterval);
+        mobileTimerInterval = null;
+      }
+    }
+
+    function updateMobileTimer() {
+      mobileTimer.classList.remove("warn", "expired");
+
+      if (currentQ < 0 || !qStartedAt) {
+        timeExpired = false;
+        mobileTimer.textContent = `${DEFAULT_DURATION_SEC}s`;
+        return;
+      }
+
+      const elapsedSec = Math.floor((Date.now() - qStartedAt) / 1000);
+      const remaining = Math.max(0, qDurationSec - elapsedSec);
+
+      if (remaining <= 0) {
+        mobileTimer.textContent = "0s";
+        mobileTimer.classList.add("expired");
+        stopMobileTimer();
+        applyTimeUpState();
+      } else {
+        timeExpired = false;
+        mobileTimer.textContent = `${remaining}s`;
+        if (remaining <= 10) {
+          mobileTimer.classList.add("warn");
+        }
+      }
+    }
+
+    function startMobileTimer(startedAtMs, durationSec = DEFAULT_DURATION_SEC) {
+      stopMobileTimer();
+      qStartedAt = startedAtMs;
+      qDurationSec = durationSec;
+      timeExpired = false;
+      updateMobileTimer();
+      mobileTimerInterval = setInterval(updateMobileTimer, 250);
     }
 
     async function syncLockForCurrentQuestion(qIndex) {
@@ -151,17 +244,20 @@
           answeredQ = null;
           lockedChoice = null;
           resetOptionStyles();
+          if (timeExpired) applyTimeUpState();
         }
       } catch (e) {
         if (token === qCheckToken && qIndex === currentQ) {
           answeredQ = null;
           lockedChoice = null;
           resetOptionStyles();
+          if (timeExpired) applyTimeUpState();
         }
       }
     }
 
     function applyOptions(optionsObj) {
+      currentOptionsObj = optionsObj || null;
       ["A", "B", "C", "D"].forEach(letter => {
         const el = document.getElementById(`optText${letter}`);
         el.textContent = (optionsObj && optionsObj[letter]) ? optionsObj[letter] : defaultLabels[letter];
@@ -204,11 +300,17 @@
       const game = snap.val() || {};
       const idx = typeof game.qIndex === "number" ? game.qIndex : -1;
       correctAns = game.ans || "";
+      qDurationSec = typeof game.durationSec === "number" ? game.durationSec : DEFAULT_DURATION_SEC;
 
       const questionChanged = idx !== currentQ;
+      const startChanged = game.qStartedAt !== qStartedAt;
       currentQ = idx;
 
       if (idx < 0) {
+        stopMobileTimer();
+        qStartedAt = null;
+        timeExpired = false;
+        updateMobileTimer();
         clearAllSavedLocks();
         answeredQ = null;
         lockedChoice = null;
@@ -232,10 +334,23 @@
       qBanner.textContent = game.qText || `Question #${idx + 1}`;
       applyOptions(game.options);
 
+      if (questionChanged || startChanged) {
+        if (game.qStartedAt) {
+          startMobileTimer(game.qStartedAt, qDurationSec);
+        } else {
+          stopMobileTimer();
+          qStartedAt = null;
+          timeExpired = false;
+          updateMobileTimer();
+        }
+      }
+
       if (questionChanged) {
         syncLockForCurrentQuestion(idx);
       } else if (answeredQ === idx && lockedChoice) {
         applyLockedState(lockedChoice);
+      } else if (timeExpired) {
+        applyTimeUpState();
       }
     });
 
@@ -243,6 +358,10 @@
       btn.addEventListener("click", () => {
         if (!pid || currentQ < 0) {
           feedbackMsg.textContent = "No active question yet.";
+          return;
+        }
+        if (timeExpired && answeredQ !== currentQ) {
+          applyTimeUpState();
           return;
         }
         if (answeredQ === currentQ || localStorage.getItem(lockKey(currentQ, pid))) {
